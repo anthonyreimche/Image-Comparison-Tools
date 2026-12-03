@@ -8,13 +8,15 @@
 // Inline styles + CSS variables (no Tailwind: runtime-loaded files aren't
 // scanned by the app's build).
 
+import type { ReactElement } from "react";
 import { h, R, api } from "./runtime";
 import { compareStore } from "./store";
 import { before } from "./develop";
 
 const CAPTURE_DEBOUNCE_MS = 60;
 
-function label(text: string, side: "left" | "right"): unknown {
+function label(text: string, side: "left" | "right"): ReactElement {
+  const tokens = api().ui.tokens;
   return h(
     "div",
     {
@@ -26,9 +28,11 @@ function label(text: string, side: "left" | "right"): unknown {
         borderRadius: "3px",
         background: "rgba(0,0,0,0.55)",
         color: "#fff",
-        font: "600 10px/1.4 system-ui, sans-serif",
-        letterSpacing: "0.04em",
-        textTransform: "uppercase",
+        fontSize: tokens.textXs,
+        fontWeight: 600,
+        lineHeight: 1.4,
+        letterSpacing: tokens.headingTracking,
+        textTransform: tokens.headingCase,
         pointerEvents: "none",
         userSelect: "none",
       },
@@ -40,21 +44,23 @@ function label(text: string, side: "left" | "right"): unknown {
 export function SliderOverlay() {
   const react = R();
   const store = compareStore();
-  const splitOn: boolean = store((s) => s.splitOn);
-  const split: number = store((s) => s.split);
-  const setSplit: (v: number) => void = store((s) => s.setSplit);
+  const splitOn = store((s) => s.splitOn);
+  const split = store((s) => s.split);
+  const setSplit = store((s) => s.setSplit);
   const reference = store((s) => s.reference);
+  // The Before key shows the Before on both sides of the divider.
+  const beforeShown = store((s) => s.indicator === "before");
 
   const devStore = api().stores.useDevelopStore;
-  const photoId: string | null = devStore((s) => s.photoId);
+  const photoId = devStore((s) => s.photoId);
   // The Before renders at the photo's current processing version, so a change
   // (Update processing, Reset all edits) has to re-grab it.
-  const processVersion: number | undefined = devStore((s) => s.params?.processVersion);
+  const processVersion = devStore((s) => s.params?.processVersion);
 
   const { rect, nonce } = api().develop.useDevelopOverlay();
 
-  const canvasRef = react.useRef(null);
-  const wrapRef = react.useRef(null);
+  const canvasRef = react.useRef<HTMLCanvasElement>(null);
+  const wrapRef = react.useRef<HTMLDivElement>(null);
   const draggingRef = react.useRef(false);
   const [ready, setReady] = react.useState(false);
 
@@ -73,12 +79,12 @@ export function SliderOverlay() {
       const shown = before();
       if (!shown) return;
       // As shown: drawn over the canvas, it must match the canvas under a
-      // display profile. Older cores ignore the option and match anyway.
-      const options = shown.paramBag ? { asShown: true, paramBag: shown.paramBag } : { asShown: true };
+      // display profile.
+      const options = { asShown: true, paramBag: shown.paramBag };
       api()
         .develop.captureFrame(shown.params, options)
-        .then((bitmap: ImageBitmap) => {
-          const cv = canvasRef.current as HTMLCanvasElement | null;
+        .then((bitmap) => {
+          const cv = canvasRef.current;
           if (cancelled || !cv) {
             bitmap.close();
             return;
@@ -99,6 +105,7 @@ export function SliderOverlay() {
 
   if (!visible || !rect) return null;
 
+  const beforeName = reference?.label ?? "Before";
   const pct = `${Math.max(0, Math.min(1, split)) * 100}%`;
 
   const onDown = (e: PointerEvent & { currentTarget: HTMLElement }) => {
@@ -113,10 +120,9 @@ export function SliderOverlay() {
   };
   const onMove = (e: PointerEvent) => {
     if (!draggingRef.current) return;
-    const w = wrapRef.current as HTMLElement | null;
-    if (!w) return;
-    const r = w.getBoundingClientRect();
-    if (r.width > 0) setSplit((e.clientX - r.left) / r.width);
+    const w = wrapRef.current;
+    if (!w || rect.w <= 0) return;
+    setSplit(api().develop.framePoint(w, e.clientX, e.clientY).x / rect.w);
   };
   const onUp = (e: PointerEvent & { currentTarget: HTMLElement }) => {
     draggingRef.current = false;
@@ -127,7 +133,6 @@ export function SliderOverlay() {
     }
   };
 
-  // Before image, clipped to the left of the divider.
   const beforeLayer = h(
     "div",
     {
@@ -153,10 +158,9 @@ export function SliderOverlay() {
         transition: "opacity 120ms linear",
       },
     }),
-    label(reference?.label ?? "Before", "left"),
+    label(beforeName, "left"),
   );
 
-  // The divider: a thin line with a centred grab handle, full height.
   const divider = h(
     "div",
     {
@@ -173,14 +177,11 @@ export function SliderOverlay() {
         display: "flex",
         alignItems: "center",
         justifyContent: "center",
-        // Shared resize-divider token (so Custom Cursors themes restyle it) with a
-        // fallback for older builds that predate api.cursors.resolve.
-        cursor: api().cursors?.resolve("crop-resize-ew") ?? "ew-resize",
+        cursor: api().cursors.resolve("crop-resize-ew"),
         pointerEvents: "auto",
         touchAction: "none",
       },
     },
-    // visible line
     h("div", {
       style: {
         position: "absolute",
@@ -193,7 +194,6 @@ export function SliderOverlay() {
         boxShadow: "0 0 0 1px rgba(0,0,0,0.35)",
       },
     }),
-    // handle knob
     h(
       "div",
       {
@@ -229,7 +229,7 @@ export function SliderOverlay() {
       },
     },
     beforeLayer,
-    label("After", "right"),
+    label(beforeShown ? beforeName : "After", "right"),
     divider,
   );
 }

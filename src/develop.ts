@@ -27,7 +27,7 @@ export function before(): Before | null {
   if (!cur || !dev.photoId) return null;
   const reference = compareStore().getState().reference;
   if (reference) {
-    const describe = (key: string) => api().params?.get(key);
+    const describe = (key: string) => api().params.get(key);
     return {
       params: buildBeforeParams(cur, reference.params),
       paramBag: referenceBag(reference.paramBag, dev.paramBag ?? {}, describe),

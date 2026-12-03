@@ -21,8 +21,8 @@ line up exactly, for an honest comparison.
 
 ## Side-by-side split
 
-- Press **`Shift+\`**, or click **Compare** in the Develop status bar, to drop a
-  vertical divider over your photo.
+- Press **`Shift+|`** (Shift and the `\` key), or click **Compare** in the
+  Develop status bar, to drop a vertical divider over your photo.
 - The **original** sits to the left of the divider, your **edit** to the right.
 - **Drag the handle** to reveal more of either side.
 
@@ -38,7 +38,7 @@ snapshot's name on its side, and holding or tapping `\` shows it too. Press
 is shown at your current framing and processing, like the original is.
 
 For extension authors: the Before comes from the shared variable
-`compare.reference`, which Image Comparison registers (Safelight 3.0.1 and
+`compare.reference`, which Image Comparison registers (Safelight 3.2.9 and
 later). Set it to `{ photoId, source, id, label, params, paramBag }` for the
 open photo to show that edit, or to `null` for the original.
 
@@ -48,5 +48,5 @@ open photo to show that edit, or to `null` for the original.
 | --- | --- |
 | Preview the original (hold) | Hold `\` |
 | Toggle before / after | Tap `\` |
-| Open the split view | `Shift+\` or **Compare** |
+| Open the split view | `Shift+\|` or **Compare** |
 | Move the split | Drag the divider |

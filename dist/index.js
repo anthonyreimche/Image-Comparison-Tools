@@ -15,7 +15,6 @@ function R() {
 	if (!_react) throw new Error("[image-comparison] runtime used before activate()");
 	return _react;
 }
-/** createElement shorthand. */
 function h(type, props, ...children) {
 	return R().createElement(type, props, ...children);
 }
@@ -72,7 +71,6 @@ function buildBeforeParams(cur, original) {
 		straighten: cur.straighten,
 		uprightMode: cur.uprightMode,
 		guidedLines: cur.guidedLines,
-		lensCorrection: cur.lensCorrection,
 		processVersion: cur.processVersion
 	};
 }
@@ -81,6 +79,8 @@ function buildBeforeParams(cur, original) {
 const COMPARE_REFERENCE = "compare.reference";
 const COMPARE_REFERENCE_DESCRIPTION = "The edit Image Comparison shows as Before for the open photo, in place of the photo as opened, or null. { photoId, source, id, label, params, paramBag }: label names the Before side; the extension that set it (source) clears it.";
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+/** The params are the source's copy of a stored edit, handed to core as they are. */
+const isParams = (v) => isObject(v);
 /** `value` as a reference for the open photo, or null when it is none, belongs
 *  to another photo, or lacks a field a Before needs. Another extension writes
 *  it, so it is checked rather than trusted. */
@@ -88,7 +88,7 @@ function referenceFor(value, photoId) {
 	if (!isObject(value) || photoId === null || value.photoId !== photoId) return null;
 	const { source, id, label, params, paramBag } = value;
 	if (typeof source !== "string" || typeof id !== "string" || typeof label !== "string") return null;
-	if (!isObject(params) || !isObject(paramBag)) return null;
+	if (!isParams(params) || !isObject(paramBag)) return null;
 	return {
 		photoId,
 		source,
@@ -121,7 +121,7 @@ function before() {
 	if (!cur || !dev.photoId) return null;
 	const reference = compareStore().getState().reference;
 	if (reference) {
-		const describe = (key) => api().params?.get(key);
+		const describe = (key) => api().params.get(key);
 		return {
 			params: buildBeforeParams(cur, reference.params),
 			paramBag: referenceBag(reference.paramBag, dev.paramBag ?? {}, describe),
@@ -140,35 +140,8 @@ function inDevelop() {
 //#endregion
 //#region src/keys.ts
 const PREVIEW_ACTION = "com.safelight.image-comparison.preview";
+const SPLIT_ACTION = "com.safelight.image-comparison.split";
 const TAP_MS = 220;
-function comboFromEvent(e) {
-	const k = e.key;
-	if (k === "Control" || k === "Shift" || k === "Alt" || k === "Meta") return null;
-	const parts = [];
-	if (e.ctrlKey || e.metaKey) parts.push("Ctrl");
-	if (e.shiftKey) parts.push("Shift");
-	if (e.altKey) parts.push("Alt");
-	parts.push(k.length === 1 ? k.toUpperCase() : k);
-	return parts.join("+");
-}
-function isEditableTarget(t) {
-	if (!(t instanceof HTMLElement)) return false;
-	if (t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return true;
-	if (t instanceof HTMLInputElement) return ![
-		"range",
-		"checkbox",
-		"radio",
-		"button",
-		"color",
-		"file",
-		"submit",
-		"reset"
-	].includes(t.type);
-	return t.isContentEditable;
-}
-function previewCombo() {
-	return api().keybindings.getBinding(PREVIEW_ACTION);
-}
 function showBefore() {
 	const shown = before();
 	if (!shown) return;
@@ -182,24 +155,22 @@ function showAfter() {
 function badge(v) {
 	compareStore().getState().setIndicator(v);
 }
-/** Install the hold/toggle listeners. Returns a cleanup function. */
+/** The hold/toggle state behind the Before key. */
 function initPreviewKeys() {
 	let pressing = false;
 	let downAt = 0;
 	let sticky = false;
-	const onKeyDown = (e) => {
-		if (e.repeat || pressing) return;
-		if (isEditableTarget(e.target) || !inDevelop()) return;
-		if (comboFromEvent(e) !== previewCombo()) return;
+	const press = () => {
+		if (pressing || !inDevelop()) return;
 		pressing = true;
-		downAt = e.timeStamp;
+		downAt = Date.now();
 		showBefore();
 		badge("before");
 	};
-	const onKeyUp = (e) => {
+	const release = () => {
 		if (!pressing) return;
 		pressing = false;
-		if (e.timeStamp - downAt < TAP_MS) {
+		if (Date.now() - downAt < TAP_MS) {
 			sticky = !sticky;
 			if (sticky) {
 				showBefore();
@@ -223,68 +194,34 @@ function initPreviewKeys() {
 			badge(null);
 		}
 	});
-	window.addEventListener("keydown", onKeyDown, true);
-	window.addEventListener("keyup", onKeyUp, true);
-	return () => {
-		window.removeEventListener("keydown", onKeyDown, true);
-		window.removeEventListener("keyup", onKeyUp, true);
-		unsubStore();
-		showAfter();
-		badge(null);
+	return {
+		press,
+		release,
+		dispose() {
+			unsubStore();
+			showAfter();
+			badge(null);
+		}
 	};
-}
-//#endregion
-//#region src/icons.ts
-function splitIcon(size = 14) {
-	return h("svg", {
-		width: size,
-		height: size,
-		viewBox: "0 0 24 24",
-		fill: "none",
-		stroke: "currentColor",
-		strokeWidth: 2,
-		strokeLinecap: "round",
-		strokeLinejoin: "round",
-		"aria-hidden": true
-	}, h("rect", {
-		x: 3,
-		y: 4,
-		width: 18,
-		height: 16,
-		rx: 2
-	}), h("line", {
-		x1: 12,
-		y1: 4,
-		x2: 12,
-		y2: 20
-	}));
 }
 //#endregion
 //#region src/Toolbar.ts
 function CompareToolbar() {
-	const ui = api().ui;
-	if (!ui) return h("div", { style: {
-		padding: "10px",
-		fontSize: "11px",
-		color: "var(--color-text-muted)"
-	} }, "Update Safelight to use this panel.");
+	const { StatusButton } = api().ui;
+	const combo = api().keybindings.getBinding(SPLIT_ACTION);
 	const store = compareStore();
-	const splitOn = store((s) => s.splitOn);
-	const toggleSplit = store((s) => s.toggleSplit);
-	return h(ui.Button, {
-		size: "sm",
-		variant: "ghost",
-		active: splitOn,
-		onClick: toggleSplit,
-		title: "Before / after split (Shift+\\)",
-		"aria-label": "Toggle before/after split",
-		"aria-pressed": splitOn
-	}, splitIcon(13), h("span", null, "Compare"));
+	return h(StatusButton, {
+		pressed: store((s) => s.splitOn),
+		onClick: store((s) => s.toggleSplit),
+		title: combo ? `Before / after split (${combo})` : "Before / after split",
+		"aria-label": "Toggle before/after split"
+	}, "Compare");
 }
 //#endregion
 //#region src/SliderOverlay.ts
 const CAPTURE_DEBOUNCE_MS = 60;
 function label(text, side) {
+	const tokens = api().ui.tokens;
 	return h("div", { style: {
 		position: "absolute",
 		top: "10px",
@@ -293,9 +230,11 @@ function label(text, side) {
 		borderRadius: "3px",
 		background: "rgba(0,0,0,0.55)",
 		color: "#fff",
-		font: "600 10px/1.4 system-ui, sans-serif",
-		letterSpacing: "0.04em",
-		textTransform: "uppercase",
+		fontSize: tokens.textXs,
+		fontWeight: 600,
+		lineHeight: 1.4,
+		letterSpacing: tokens.headingTracking,
+		textTransform: tokens.headingCase,
 		pointerEvents: "none",
 		userSelect: "none"
 	} }, text);
@@ -307,6 +246,7 @@ function SliderOverlay() {
 	const split = store((s) => s.split);
 	const setSplit = store((s) => s.setSplit);
 	const reference = store((s) => s.reference);
+	const beforeShown = store((s) => s.indicator === "before");
 	const devStore = api().stores.useDevelopStore;
 	const photoId = devStore((s) => s.photoId);
 	const processVersion = devStore((s) => s.params?.processVersion);
@@ -325,10 +265,10 @@ function SliderOverlay() {
 		const timer = setTimeout(() => {
 			const shown = before();
 			if (!shown) return;
-			const options = shown.paramBag ? {
+			const options = {
 				asShown: true,
 				paramBag: shown.paramBag
-			} : { asShown: true };
+			};
 			api().develop.captureFrame(shown.params, options).then((bitmap) => {
 				const cv = canvasRef.current;
 				if (cancelled || !cv) {
@@ -355,6 +295,7 @@ function SliderOverlay() {
 		reference
 	]);
 	if (!visible || !rect) return null;
+	const beforeName = reference?.label ?? "Before";
 	const pct = `${Math.max(0, Math.min(1, split)) * 100}%`;
 	const onDown = (e) => {
 		e.preventDefault();
@@ -367,9 +308,8 @@ function SliderOverlay() {
 	const onMove = (e) => {
 		if (!draggingRef.current) return;
 		const w = wrapRef.current;
-		if (!w) return;
-		const r = w.getBoundingClientRect();
-		if (r.width > 0) setSplit((e.clientX - r.left) / r.width);
+		if (!w || rect.w <= 0) return;
+		setSplit(api().develop.framePoint(w, e.clientX, e.clientY).x / rect.w);
 	};
 	const onUp = (e) => {
 		draggingRef.current = false;
@@ -396,7 +336,7 @@ function SliderOverlay() {
 			opacity: ready ? 1 : 0,
 			transition: "opacity 120ms linear"
 		}
-	}), label(reference?.label ?? "Before", "left"));
+	}), label(beforeName, "left"));
 	const divider = h("div", {
 		onPointerDown: onDown,
 		onPointerMove: onMove,
@@ -411,7 +351,7 @@ function SliderOverlay() {
 			display: "flex",
 			alignItems: "center",
 			justifyContent: "center",
-			cursor: api().cursors?.resolve("crop-resize-ew") ?? "ew-resize",
+			cursor: api().cursors.resolve("crop-resize-ew"),
 			pointerEvents: "auto",
 			touchAction: "none"
 		}
@@ -447,7 +387,7 @@ function SliderOverlay() {
 			height: `${rect.h}px`,
 			pointerEvents: "none"
 		}
-	}, beforeLayer, label("After", "right"), divider);
+	}, beforeLayer, label(beforeShown ? beforeName : "After", "right"), divider);
 }
 //#endregion
 //#region src/Indicator.ts
@@ -474,6 +414,7 @@ function CompareIndicator() {
 	}, [indicator]);
 	if (!indicator) return null;
 	const isAfter = indicator === "after";
+	const tokens = api().ui.tokens;
 	return h("div", { style: {
 		position: "absolute",
 		top: "14px",
@@ -483,9 +424,11 @@ function CompareIndicator() {
 		borderRadius: "4px",
 		background: "rgba(0,0,0,0.6)",
 		color: "#fff",
-		font: "600 11px/1.4 system-ui, sans-serif",
-		letterSpacing: "0.08em",
-		textTransform: "uppercase",
+		fontSize: tokens.textSm,
+		fontWeight: 600,
+		lineHeight: 1.4,
+		letterSpacing: tokens.headingTracking,
+		textTransform: tokens.headingCase,
 		pointerEvents: "none",
 		userSelect: "none",
 		opacity: isAfter && leaving ? 0 : 1,
@@ -495,14 +438,12 @@ function CompareIndicator() {
 //#endregion
 //#region src/index.ts
 const ID = "com.safelight.image-comparison";
-const SPLIT_ACTION = `${ID}.split`;
-let cleanupKeys = null;
+let previewKeys = null;
 let stopReference = null;
 /** Follow the edit other extensions hand over to compare with (Snapshots), as
-*  the open photo's reference. Needs shared variables (Safelight 3.0.1). */
+*  the open photo's reference. */
 function followReference(api) {
 	const variables = api.variables;
-	if (!variables) return null;
 	const develop = api.stores.useDevelopStore;
 	let latest = null;
 	const apply = () => compareStore().getState().setReference(referenceFor(latest, develop.getState().photoId));
@@ -525,14 +466,17 @@ function followReference(api) {
 function activate(api) {
 	initRuntime(api);
 	initStore();
+	const keys = initPreviewKeys();
+	previewKeys = keys;
 	api.registerKeybinding({
 		id: PREVIEW_ACTION,
 		label: "Show original (hold or toggle)",
 		category: "Develop",
 		defaultCombo: "\\",
-		handler: () => {}
+		kind: "hold",
+		handler: keys.press,
+		onRelease: keys.release
 	});
-	cleanupKeys = initPreviewKeys();
 	stopReference = followReference(api);
 	api.registerKeybinding({
 		id: SPLIT_ACTION,
@@ -562,8 +506,8 @@ function activate(api) {
 	});
 }
 function deactivate() {
-	cleanupKeys?.();
-	cleanupKeys = null;
+	previewKeys?.dispose();
+	previewKeys = null;
 	stopReference?.();
 	stopReference = null;
 }

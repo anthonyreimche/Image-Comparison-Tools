@@ -11,26 +11,39 @@ import { rolldown } from "rolldown";
 
 const EXT_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const OVERLAY_ID = "com.safelight.image-comparison.overlay";
+const INDICATOR_ID = "com.safelight.image-comparison.indicator";
+const TOOLBAR_ID = "com.safelight.image-comparison.toolbar";
 const SPLIT_ID = "com.safelight.image-comparison.split";
+const PREVIEW_ID = "com.safelight.image-comparison.preview";
 const CAPTURE_DEBOUNCE_MS = 60;
 
-// activate() hangs its key listeners on the window; the tests fire them by hand.
-type KeyListener = (e: { key: string; timeStamp: number; repeat?: boolean; target?: unknown }) => void;
-const windowListeners = new Map<string, Set<KeyListener>>();
+// Core delivers the Before key's press and release; the extension listens to
+// no keys of its own, which these record.
+const windowListeners: string[] = [];
 Object.assign(globalThis, {
-  HTMLElement: class {},
   window: {
-    addEventListener(type: string, l: KeyListener) {
-      if (!windowListeners.has(type)) windowListeners.set(type, new Set());
-      windowListeners.get(type)!.add(l);
-    },
-    removeEventListener(type: string, l: KeyListener) {
-      windowListeners.get(type)?.delete(l);
-    },
+    addEventListener: (type: string) => void windowListeners.push(type),
+    removeEventListener() {},
   },
 });
-const fireKey = (type: "keydown" | "keyup", key: string, timeStamp: number) =>
-  windowListeners.get(type)?.forEach((l) => l({ key, timeStamp }));
+
+const StatusButton = () => null;
+
+// Core's type tokens, which follow Larger text and Lowercase headings.
+const tokens = {
+  textXs: "var(--sl-text-xs)",
+  textSm: "var(--sl-text-sm)",
+  headingCase: "var(--sl-heading-case)",
+  headingTracking: "var(--sl-heading-tracking)",
+};
+
+interface KeyAction {
+  id: string;
+  kind?: string;
+  defaultCombo: string;
+  handler(): void;
+  onRelease?(): void;
+}
 
 type Update<T> = Partial<T> | ((s: T) => Partial<T>);
 type Init<T> = (set: (u: Update<T>) => void, get: () => T) => T;
@@ -104,15 +117,14 @@ async function loadExtension() {
 const extension = await loadExtension();
 
 // Develop with a version 1 photo open and, unless told, the split view switched
-// on, as the overlay sees it. With `variables`, the app shares variables between
-// extensions (Safelight 3.0.1 and later); `write` sets one as another extension would.
-function openSplit({ split = true, variables = false } = {}) {
+// on, as the overlay sees it. `write` sets a shared variable as another extension would.
+function openSplit({ split = true } = {}) {
   const hooks = createHooks();
   const captures: { [key: string]: unknown; processVersion?: number }[] = [];
   const captureOptions: ({ asShown?: boolean; paramBag?: Record<string, unknown> } | undefined)[] = [];
   const previews: unknown[][] = [];
   const components = new Map<string, () => unknown>();
-  const shortcuts = new Map<string, () => void>();
+  const shortcuts = new Map<string, KeyAction>();
   const develop = createStore(() => ({
     photoId: "P",
     params: { exposure: 1, crop: "current crop", processVersion: 1 } as Record<string, unknown>,
@@ -137,6 +149,8 @@ function openSplit({ split = true, variables = false } = {}) {
   const nav = { module: "develop" };
   const bindings: Record<string, string> = {};
   const defaults: Record<string, number> = { "glow.amount": 0, "grain.size": 1.5 };
+  const framePoints: { el: unknown; clientX: number; clientY: number }[] = [];
+  const pointer = { x: 0, y: 0 };
   extension.activate({
     react: hooks.react,
     stores: {
@@ -145,7 +159,8 @@ function openSplit({ split = true, variables = false } = {}) {
       useKeybindings: createStore(() => ({ overrides: {} })),
     },
     navigation: { current: () => nav.module },
-    keybindings: { getBinding: (id: string) => bindings[id] ?? "\\" },
+    keybindings: { getBinding: (id: string) => bindings[id] ?? "" },
+    ui: { StatusButton, Button: () => null, tokens },
     develop: {
       useDevelopOverlay: () => ({ rect: { x: 0, y: 0, w: 100, h: 100 }, nonce: 0 }),
       captureFrame: (params: { processVersion?: number }, options?: { asShown?: boolean }) => {
@@ -153,22 +168,29 @@ function openSplit({ split = true, variables = false } = {}) {
         captureOptions.push(options);
         return Promise.resolve({ width: 1, height: 1, close() {} });
       },
+      framePoint: (el: unknown, clientX: number, clientY: number) => {
+        framePoints.push({ el, clientX, clientY });
+        return { ...pointer };
+      },
     },
-    ...(variables
-      ? {
-          variables: shared,
-          params: { get: (key: string) => (key in defaults ? { default: defaults[key] } : undefined) },
-        }
-      : {}),
+    cursors: { labels: {}, resolve: (token: string) => token },
+    variables: shared,
+    params: { get: (key: string) => (key in defaults ? { default: defaults[key] } : undefined) },
     registerSlot: (c: { id: string; component: () => unknown }) =>
       void components.set(c.id, c.component),
-    registerKeybinding: (c: { id: string; handler(): void }) => void shortcuts.set(c.id, c.handler),
+    registerKeybinding: (c: KeyAction) => void shortcuts.set(c.id, c),
   });
   const overlay = components.get(OVERLAY_ID);
-  const toggleSplit = shortcuts.get(SPLIT_ID);
-  assert.ok(overlay && toggleSplit, "the overlay and its shortcut are registered");
+  const indicator = components.get(INDICATOR_ID);
+  const toolbar = components.get(TOOLBAR_ID);
+  const preview = shortcuts.get(PREVIEW_ID);
+  const toggleSplit = shortcuts.get(SPLIT_ID)?.handler;
+  assert.ok(
+    overlay && indicator && toolbar && preview && toggleSplit,
+    "the overlay, badge, toolbar and shortcuts are registered",
+  );
   if (split) toggleSplit();
-  mock.timers.enable({ apis: ["setTimeout"] });
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
   return {
     develop,
     nav,
@@ -176,7 +198,24 @@ function openSplit({ split = true, variables = false } = {}) {
     captures,
     captureOptions,
     previews,
+    framePoints,
+    pointer,
     toggleSplit,
+    preview,
+    /** Core calls the Before key's handler as the key goes down at `ms`… */
+    press(ms: number) {
+      mock.timers.setTime(ms);
+      preview.handler();
+    },
+    /** …and its onRelease as it comes up (or the window loses focus). */
+    release(ms: number) {
+      mock.timers.setTime(ms);
+      preview.onRelease?.();
+    },
+    /** Render the on-canvas Before/After badge. */
+    badge: () => createHooks().render(indicator) as Drawn | null,
+    /** Render the Develop status-bar control. */
+    toolbar: () => hooks.render(toolbar) as Drawn,
     /** Render the overlay, let its debounced capture fire, and return what it drew. */
     show() {
       const out = hooks.render(overlay);
@@ -240,7 +279,7 @@ test("grabs the Before as the screen shows it", (t) => {
   t.after(() => split.close());
 
   split.show();
-  assert.deepEqual(split.captureOptions, [{ asShown: true }]);
+  assert.deepEqual(split.captureOptions, [{ asShown: true, paramBag: undefined }]);
 });
 
 test("keeps the Before while an edit leaves the version alone", (t) => {
@@ -266,7 +305,7 @@ const WARM = {
 };
 
 test("shows a reference for the open photo as the Before, at the edit's framing and version, under its name", (t) => {
-  const split = openSplit({ variables: true });
+  const split = openSplit();
   t.after(() => split.close());
 
   split.write("compare.reference", WARM);
@@ -280,7 +319,7 @@ test("shows a reference for the open photo as the Before, at the edit's framing 
 });
 
 test("opens the split when a reference arrives, and closes it when the reference is taken back", (t) => {
-  const split = openSplit({ split: false, variables: true });
+  const split = openSplit({ split: false });
   t.after(() => split.close());
 
   assert.equal(split.show(), null);
@@ -291,7 +330,7 @@ test("opens the split when a reference arrives, and closes it when the reference
 });
 
 test("leaves a split opened by hand open when the reference is taken back, and shows the original again", (t) => {
-  const split = openSplit({ variables: true });
+  const split = openSplit();
   t.after(() => split.close());
 
   split.write("compare.reference", WARM);
@@ -300,11 +339,11 @@ test("leaves a split opened by hand open when the reference is taken back, and s
   const drawn = split.show();
   assert.deepEqual(texts(drawn).sort(), ["After", "Before", "⟺"]);
   assert.deepEqual(look(split.captures.at(-1)), { exposure: 0, crop: "current crop", processVersion: 1 });
-  assert.deepEqual(split.captureOptions.at(-1), { asShown: true });
+  assert.deepEqual(split.captureOptions.at(-1), { asShown: true, paramBag: undefined });
 });
 
 test("ignores a reference for another photo", (t) => {
-  const split = openSplit({ split: false, variables: true });
+  const split = openSplit({ split: false });
   t.after(() => split.close());
 
   split.write("compare.reference", { ...WARM, photoId: "Q" });
@@ -314,7 +353,7 @@ test("ignores a reference for another photo", (t) => {
 });
 
 test("re-grabs the Before when the reference changes", (t) => {
-  const split = openSplit({ variables: true });
+  const split = openSplit();
   t.after(() => split.close());
 
   split.write("compare.reference", WARM);
@@ -326,42 +365,200 @@ test("re-grabs the Before when the reference changes", (t) => {
   assert.equal(split.captures.at(-1)?.exposure, -1);
 });
 
+// Holding the key needs its release, which core's shortcut dispatch delivers
+// (and also when the window loses focus), so the key is read as the person
+// bound it, on any layout, and never sticks.
+test("takes the Before key from core as a hold action, with no key listeners of its own", (t) => {
+  const split = openSplit({ split: false });
+  t.after(() => split.close());
+
+  assert.equal(split.preview.kind, "hold");
+  assert.equal(split.preview.defaultCombo, "\\");
+  assert.equal(typeof split.preview.onRelease, "function");
+  assert.deepEqual(windowListeners, []);
+});
+
 test("previews the reference while the Before key is held", (t) => {
-  const split = openSplit({ split: false, variables: true });
+  const split = openSplit({ split: false });
   t.after(() => split.close());
 
   split.write("compare.reference", WARM);
   split.toggleSplit();
-  fireKey("keydown", "\\", 0);
+  split.press(0);
   const [params, bag] = split.previews.at(-1)!;
   assert.deepEqual(look(params), { exposure: 3, crop: "current crop", processVersion: 1 });
   assert.deepEqual(bag, { "glow.amount": 0.4, "grain.size": 1.5 });
-  fireKey("keyup", "\\", 1000);
+  split.release(1000);
   assert.deepEqual(split.previews.at(-1), [null]);
 });
 
 test("takes the Before key and the split shortcut only in Develop", (t) => {
-  const split = openSplit({ split: false, variables: true });
+  const split = openSplit({ split: false });
   t.after(() => split.close());
 
   split.nav.module = "library";
-  fireKey("keydown", "\\", 0);
+  split.press(0);
+  split.release(100);
   assert.equal(split.previews.length, 0);
   split.toggleSplit();
-  fireKey("keydown", "\\", 0);
+  split.press(200);
+  split.release(300);
   assert.equal(split.previews.length, 0);
   split.nav.module = "develop";
-  fireKey("keydown", "\\", 0);
+  split.press(400);
   assert.equal(split.previews.length, 1);
 });
 
-test("takes the Before key as the person rebound it", (t) => {
-  const split = openSplit({ split: false, variables: true });
+test("a tap keeps the Before on until the next tap", (t) => {
+  const split = openSplit({ split: false });
   t.after(() => split.close());
 
-  split.bindings["com.safelight.image-comparison.preview"] = "B";
-  fireKey("keydown", "\\", 0);
-  assert.equal(split.previews.length, 0);
-  fireKey("keydown", "b", 0);
-  assert.equal(split.previews.length, 1);
+  split.press(0);
+  split.release(100);
+  assert.notDeepEqual(split.previews.at(-1), [null]);
+  split.press(500);
+  split.release(600);
+  assert.deepEqual(split.previews.at(-1), [null]);
+});
+
+test("a hold returns to the edit on release, and the next press starts a new hold", (t) => {
+  const split = openSplit({ split: false });
+  t.after(() => split.close());
+
+  split.press(0);
+  split.release(1000);
+  assert.deepEqual(split.previews.at(-1), [null]);
+  split.press(2000);
+  assert.notDeepEqual(split.previews.at(-1), [null]);
+  split.release(3000);
+  assert.deepEqual(split.previews.at(-1), [null]);
+});
+
+test("a new photo drops a tapped Before, so the next tap shows it again", (t) => {
+  const split = openSplit({ split: false });
+  t.after(() => split.close());
+
+  split.press(0);
+  split.release(100);
+  split.develop.setState({ photoId: "Q" });
+  split.press(500);
+  split.release(600);
+  assert.notDeepEqual(split.previews.at(-1), [null]);
+});
+
+// The split's control is a word in the Develop status bar, as core's own view
+// toggles: the kit's StatusButton, lit while the split is open.
+test("shows the split's control as a status-bar word, pressed while the split is open", (t) => {
+  const split = openSplit({ split: false });
+  t.after(() => split.close());
+
+  split.bindings[SPLIT_ID] = "Shift+|";
+  const off = split.toolbar();
+  assert.equal(off.type, StatusButton);
+  assert.deepEqual(texts(off), ["Compare"]);
+  assert.equal(off.props!.pressed, false);
+  assert.equal(off.props!.title, "Before / after split (Shift+|)");
+  (off.props!.onClick as () => void)();
+  assert.equal(split.toolbar().props!.pressed, true);
+});
+
+test("leaves the shortcut out of the control's tooltip while the split is unbound", (t) => {
+  const split = openSplit({ split: false });
+  t.after(() => split.close());
+
+  assert.equal(split.toolbar().props!.title, "Before / after split");
+});
+
+type Drawn = { type?: unknown; props: Record<string, unknown> | null; children: unknown[] };
+
+/** The first element in a rendered tree with prop `name`. */
+function withProp(node: unknown, name: string): Drawn | undefined {
+  if (!node || typeof node !== "object") return undefined;
+  const el = node as Drawn;
+  if (el.props && name in el.props) return el;
+  for (const child of el.children ?? []) {
+    const found = withProp(child, name);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+// Interface scale zooms the page, so the divider follows the pointer in the
+// overlay's layout px, not clientX against the element's box.
+test("drags the divider to the pointer in the overlay's layout px", (t) => {
+  const split = openSplit();
+  t.after(() => split.close());
+
+  const drawn = split.show() as Drawn;
+  const wrapper = { getBoundingClientRect: () => ({ left: 0, width: 100 }) };
+  (drawn.props!.ref as { current: unknown }).current = wrapper;
+  const divider = withProp(drawn, "onPointerDown")!;
+  const handlers = divider.props as Record<string, (e: unknown) => void>;
+  const target = { setPointerCapture() {}, releasePointerCapture() {} };
+  handlers.onPointerDown({ preventDefault() {}, stopPropagation() {}, currentTarget: target, pointerId: 1 });
+  split.pointer.x = 25;
+  handlers.onPointerMove({ clientX: 60, clientY: 40 });
+  handlers.onPointerUp({ currentTarget: target, pointerId: 1 });
+
+  assert.deepEqual(split.framePoints, [{ el: wrapper, clientX: 60, clientY: 40 }]);
+  const before = (split.show() as Drawn).children[0] as Drawn;
+  assert.equal((before.props!.style as { width: string }).width, "25%");
+});
+
+/** Every element in a rendered tree that holds a text directly. */
+function labels(node: unknown): Drawn[] {
+  if (!node || typeof node !== "object") return [];
+  const el = node as Drawn;
+  const own = (el.children ?? []).some((c) => typeof c === "string") ? [el] : [];
+  return [...own, ...(el.children ?? []).flatMap(labels)];
+}
+
+// Larger text grows core's small type and drops its all-caps headings; the
+// words over the photo follow it, as core's status-bar words do.
+test("sets the split's labels in core's small type, cased as core's headings", (t) => {
+  const split = openSplit();
+  t.after(() => split.close());
+
+  const words = labels(split.show()).filter((el) => el.children.includes("Before") || el.children.includes("After"));
+  assert.equal(words.length, 2);
+  for (const word of words) {
+    const style = word.props!.style as Record<string, unknown>;
+    assert.equal(style.fontSize, tokens.textXs);
+    assert.equal(style.textTransform, tokens.headingCase);
+    assert.equal(style.letterSpacing, tokens.headingTracking);
+  }
+});
+
+test("sets the Before badge in core's type, cased as core's headings", (t) => {
+  const split = openSplit({ split: false });
+  t.after(() => split.close());
+
+  split.press(0);
+  const badge = split.badge()!;
+  assert.deepEqual(badge.children, ["Before"]);
+  const style = badge.props!.style as Record<string, unknown>;
+  assert.equal(style.fontSize, tokens.textSm);
+  assert.equal(style.textTransform, tokens.headingCase);
+  assert.equal(style.letterSpacing, tokens.headingTracking);
+});
+
+// Holding or tapping the Before key over the split shows the Before on both
+// sides, so the right side can't still claim to be the edit.
+test("names the right side as the Before while the Before key shows it", (t) => {
+  const split = openSplit();
+  t.after(() => split.close());
+
+  split.press(0);
+  assert.deepEqual(texts(split.show()).sort(), ["Before", "Before", "⟺"]);
+  split.release(1000);
+  assert.deepEqual(texts(split.show()).sort(), ["After", "Before", "⟺"]);
+});
+
+test("names the right side after the reference while the Before key shows it", (t) => {
+  const split = openSplit();
+  t.after(() => split.close());
+
+  split.write("compare.reference", WARM);
+  split.press(0);
+  assert.deepEqual(texts(split.show()).sort(), ["Warm", "Warm", "⟺"]);
 });

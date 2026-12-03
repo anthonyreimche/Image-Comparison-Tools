@@ -1,9 +1,10 @@
 // Image Comparison — before/after for the Develop module.
 //
 //   Variant A  "Show original"  — hold \ to preview the unedited photo, release
-//              to return; a quick tap toggles before/after. Pure store work:
-//              we render the original params via the develop store's preview
-//              channel (keys.ts). No extra canvas, no core render changes.
+//              to return; a quick tap toggles before/after. A hold action, so
+//              core delivers the key's release. Pure store work: we render the
+//              original params via the develop store's preview channel
+//              (keys.ts). No extra canvas, no core render changes.
 //
 //   Variant B  "Compare split"  — Shift+\ (or the Compare button) drops a
 //              draggable vertical divider over the canvas: original on the left,
@@ -18,7 +19,7 @@
 import type { SafelightAPI } from "./safelight";
 import { initRuntime } from "./runtime";
 import { initStore, compareStore } from "./store";
-import { initPreviewKeys, PREVIEW_ACTION } from "./keys";
+import { initPreviewKeys, PREVIEW_ACTION, SPLIT_ACTION, type PreviewKeys } from "./keys";
 import { inDevelop } from "./develop";
 import { CompareToolbar } from "./Toolbar";
 import { SliderOverlay } from "./SliderOverlay";
@@ -26,16 +27,14 @@ import { CompareIndicator } from "./Indicator";
 import { COMPARE_REFERENCE, COMPARE_REFERENCE_DESCRIPTION, referenceFor } from "./reference";
 
 const ID = "com.safelight.image-comparison";
-const SPLIT_ACTION = `${ID}.split`;
 
-let cleanupKeys: (() => void) | null = null;
+let previewKeys: PreviewKeys | null = null;
 let stopReference: (() => void) | null = null;
 
 /** Follow the edit other extensions hand over to compare with (Snapshots), as
- *  the open photo's reference. Needs shared variables (Safelight 3.0.1). */
-function followReference(api: SafelightAPI): (() => void) | null {
+ *  the open photo's reference. */
+function followReference(api: SafelightAPI): () => void {
   const variables = api.variables;
-  if (!variables) return null;
   const develop = api.stores.useDevelopStore;
   let latest: unknown = null;
   const apply = () => compareStore().getState().setReference(referenceFor(latest, develop.getState().photoId));
@@ -58,18 +57,17 @@ export function activate(api: SafelightAPI): void {
   initStore();
 
   // ── Variant A: show original (hold or tap) ──────────────────────────────────
-  // The handler is intentionally inert — hold-to-preview needs a keyup, which
-  // the keybinding dispatcher (keydown only) can't deliver, so the behaviour
-  // lives in window listeners. Registering the action lists it in
-  // Preferences ▸ Shortcuts and makes it rebindable; keys.ts reads the binding.
+  const keys = initPreviewKeys();
+  previewKeys = keys;
   api.registerKeybinding({
     id: PREVIEW_ACTION,
     label: "Show original (hold or toggle)",
     category: "Develop",
     defaultCombo: "\\",
-    handler: () => {},
+    kind: "hold",
+    handler: keys.press,
+    onRelease: keys.release,
   });
-  cleanupKeys = initPreviewKeys();
   stopReference = followReference(api);
 
   // ── Variant B: before/after split ───────────────────────────────────────────
@@ -105,10 +103,10 @@ export function activate(api: SafelightAPI): void {
 }
 
 export function deactivate(): void {
-  // Drop the window listeners and clear any lingering "before" preview; the host
-  // sweeps the registry (slots + keybindings) on disable/uninstall.
-  cleanupKeys?.();
-  cleanupKeys = null;
+  // Clear any lingering "before" preview; the host sweeps the registry (slots +
+  // keybindings) on disable/uninstall.
+  previewKeys?.dispose();
+  previewKeys = null;
   stopReference?.();
   stopReference = null;
 }

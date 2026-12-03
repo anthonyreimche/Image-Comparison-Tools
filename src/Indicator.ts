@@ -3,7 +3,7 @@
 // fades away over ~1s. Mounted into the click-through develop-canvas-overlay
 // slot; the badge itself is non-interactive.
 
-import { h, R } from "./runtime";
+import { h, R, api } from "./runtime";
 import { compareStore } from "./store";
 
 const FADE_MS = 1000;
@@ -11,8 +11,8 @@ const FADE_MS = 1000;
 export function CompareIndicator() {
   const react = R();
   const store = compareStore();
-  const indicator: "before" | "after" | null = store((s) => s.indicator);
-  const setIndicator: (v: "before" | "after" | null) => void = store((s) => s.setIndicator);
+  const indicator = store((s) => s.indicator);
+  const setIndicator = store((s) => s.setIndicator);
   const referenceLabel = store((s) => s.reference?.label);
   const [leaving, setLeaving] = react.useState(false);
 
@@ -33,6 +33,7 @@ export function CompareIndicator() {
 
   if (!indicator) return null;
   const isAfter = indicator === "after";
+  const tokens = api().ui.tokens;
 
   return h(
     "div",
@@ -46,9 +47,11 @@ export function CompareIndicator() {
         borderRadius: "4px",
         background: "rgba(0,0,0,0.6)",
         color: "#fff",
-        font: "600 11px/1.4 system-ui, sans-serif",
-        letterSpacing: "0.08em",
-        textTransform: "uppercase",
+        fontSize: tokens.textSm,
+        fontWeight: 600,
+        lineHeight: 1.4,
+        letterSpacing: tokens.headingTracking,
+        textTransform: tokens.headingCase,
         pointerEvents: "none",
         userSelect: "none",
         opacity: isAfter && leaving ? 0 : 1,

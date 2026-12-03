@@ -15,7 +15,6 @@ export function buildBeforeParams(cur: DevelopParams, original: DevelopParams): 
     straighten: cur.straighten,
     uprightMode: cur.uprightMode,
     guidedLines: cur.guidedLines,
-    lensCorrection: cur.lensCorrection,
     processVersion: cur.processVersion,
   };
 }

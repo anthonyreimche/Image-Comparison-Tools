@@ -4,7 +4,7 @@
 
 import { api } from "./runtime";
 import type { CompareReference } from "./reference";
-import type { StoreApi } from "./safelight";
+import type { AppStore } from "./safelight";
 
 export interface CompareState {
   /** Vertical-split before/after overlay active. */
@@ -30,9 +30,9 @@ export interface CompareState {
   setReference(v: CompareReference | null): void;
 }
 
-let _store: StoreApi<CompareState> | null = null;
+let _store: AppStore<CompareState> | null = null;
 
-export function initStore(): StoreApi<CompareState> {
+export function initStore(): AppStore<CompareState> {
   _store = api().stores.create<CompareState>((set) => ({
     splitOn: false,
     split: 0.5,
@@ -53,7 +53,7 @@ export function initStore(): StoreApi<CompareState> {
   return _store;
 }
 
-export function compareStore(): StoreApi<CompareState> {
+export function compareStore(): AppStore<CompareState> {
   if (!_store) throw new Error("[image-comparison] store used before activate()");
   return _store;
 }

@@ -3,10 +3,10 @@
 // elements with createElement (no JSX), so nothing external needs resolving at
 // bundle time.
 
+import type { Attributes, ComponentType, ReactElement, ReactNode } from "react";
 import type { SafelightAPI } from "./safelight";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type ReactNS = any;
+type ReactNS = SafelightAPI["react"];
 
 let _react: ReactNS | null = null;
 let _api: SafelightAPI | null = null;
@@ -28,8 +28,10 @@ export function R(): ReactNS {
   return _react;
 }
 
-/** createElement shorthand. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function h(type: any, props?: any, ...children: any[]): any {
+export function h<P extends object>(
+  type: string | ComponentType<P>,
+  props?: (Attributes & P) | null,
+  ...children: ReactNode[]
+): ReactElement {
   return R().createElement(type, props, ...children);
 }

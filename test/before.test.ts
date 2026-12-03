@@ -25,7 +25,6 @@ const original: DevelopParams = {
   straighten: 0,
   uprightMode: "off",
   guidedLines: [],
-  lensCorrection: { enabled: false },
   processVersion: 1,
 };
 
@@ -38,7 +37,6 @@ const current: DevelopParams = {
   straighten: -1.5,
   uprightMode: "guided",
   guidedLines: [{ x1: 0.1, y1: 0.2, x2: 0.9, y2: 0.25 }],
-  lensCorrection: { enabled: true },
   processVersion: 2,
 };
 
@@ -54,7 +52,6 @@ test("keeps the photo's current version when the original snapshot is older", ()
     straighten: current.straighten,
     uprightMode: current.uprightMode,
     guidedLines: current.guidedLines,
-    lensCorrection: current.lensCorrection,
     processVersion: 2,
   });
 });

@@ -1,47 +1,18 @@
-// Variant A — "show original". Press and hold the key to preview the unedited
-// photo; release to return to the edit. A quick tap toggles before/after (it
-// stays on the original until tapped again), matching Lightroom's `\`.
+// Show original. Press and hold the key to preview the unedited photo; release
+// to return to the edit. A quick tap toggles before/after (it stays on the
+// original until tapped again).
 //
-// We drive this from our own window listeners rather than the registered
-// keybinding's handler, because hold-to-preview needs keyup — which the
-// keybinding dispatcher (keydown only) can't give us. The registered action
-// (index.ts) exists purely so the shortcut is listed and rebindable; its
-// handler is inert. We read its current combo here so a rebind still works.
+// The action is a hold action: core calls `press` as the key goes down and
+// `release` as it comes up, or as the window loses focus, so a held preview
+// can't stick.
 
 import { api } from "./runtime";
 import { before, inDevelop } from "./develop";
 import { compareStore } from "./store";
 
 export const PREVIEW_ACTION = "com.safelight.image-comparison.preview";
+export const SPLIT_ACTION = "com.safelight.image-comparison.split";
 const TAP_MS = 220;
-
-// Normalized combo for an event, in the same format as core keybindings
-// ("Ctrl+Shift+Alt+<Key>", single chars upper-cased). null for bare modifiers.
-function comboFromEvent(e: KeyboardEvent): string | null {
-  const k = e.key;
-  if (k === "Control" || k === "Shift" || k === "Alt" || k === "Meta") return null;
-  const parts: string[] = [];
-  if (e.ctrlKey || e.metaKey) parts.push("Ctrl");
-  if (e.shiftKey) parts.push("Shift");
-  if (e.altKey) parts.push("Alt");
-  parts.push(k.length === 1 ? k.toUpperCase() : k);
-  return parts.join("+");
-}
-
-function isEditableTarget(t: EventTarget | null): boolean {
-  if (!(t instanceof HTMLElement)) return false;
-  if (t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return true;
-  if (t instanceof HTMLInputElement) {
-    return !["range", "checkbox", "radio", "button", "color", "file", "submit", "reset"].includes(
-      t.type,
-    );
-  }
-  return t.isContentEditable;
-}
-
-function previewCombo(): string {
-  return api().keybindings.getBinding(PREVIEW_ACTION);
-}
 
 // previewParams is the render override; the indicator is the on-canvas badge.
 // We set the badge from the key handlers (not these helpers) so teardown can
@@ -62,28 +33,30 @@ function badge(v: "before" | "after" | null): void {
   compareStore().getState().setIndicator(v);
 }
 
-/** Install the hold/toggle listeners. Returns a cleanup function. */
-export function initPreviewKeys(): () => void {
+export interface PreviewKeys {
+  press(): void;
+  release(): void;
+  dispose(): void;
+}
+
+/** The hold/toggle state behind the Before key. */
+export function initPreviewKeys(): PreviewKeys {
   let pressing = false;
   let downAt = 0;
-  let sticky = false; // latched to "before" by a tap
+  let sticky = false;
 
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.repeat || pressing) return;
-    if (isEditableTarget(e.target) || !inDevelop()) return;
-    if (comboFromEvent(e) !== previewCombo()) return;
+  const press = () => {
+    if (pressing || !inDevelop()) return;
     pressing = true;
-    downAt = e.timeStamp;
-    showBefore(); // immediate feedback for both hold and tap
+    downAt = Date.now();
+    showBefore();
     badge("before");
   };
 
-  const onKeyUp = (e: KeyboardEvent) => {
+  const release = () => {
     if (!pressing) return;
     pressing = false;
-    const held = e.timeStamp - downAt;
-    if (held < TAP_MS) {
-      // Tap: flip the sticky toggle.
+    if (Date.now() - downAt < TAP_MS) {
       sticky = !sticky;
       if (sticky) {
         showBefore();
@@ -93,7 +66,6 @@ export function initPreviewKeys(): () => void {
         badge("after");
       }
     } else {
-      // Hold: releasing always returns to the edit.
       sticky = false;
       showAfter();
       badge("after");
@@ -111,13 +83,13 @@ export function initPreviewKeys(): () => void {
     }
   });
 
-  window.addEventListener("keydown", onKeyDown, true);
-  window.addEventListener("keyup", onKeyUp, true);
-  return () => {
-    window.removeEventListener("keydown", onKeyDown, true);
-    window.removeEventListener("keyup", onKeyUp, true);
-    unsubStore();
-    showAfter();
-    badge(null);
+  return {
+    press,
+    release,
+    dispose() {
+      unsubStore();
+      showAfter();
+      badge(null);
+    },
   };
 }

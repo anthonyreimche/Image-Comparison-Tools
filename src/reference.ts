@@ -27,6 +27,9 @@ export interface CompareReference {
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** The params are the source's copy of a stored edit, handed to core as they are. */
+const isParams = (v: unknown): v is DevelopParams => isObject(v);
+
 /** `value` as a reference for the open photo, or null when it is none, belongs
  *  to another photo, or lacks a field a Before needs. Another extension writes
  *  it, so it is checked rather than trusted. */
@@ -34,9 +37,8 @@ export function referenceFor(value: unknown, photoId: string | null): CompareRef
   if (!isObject(value) || photoId === null || value.photoId !== photoId) return null;
   const { source, id, label, params, paramBag } = value;
   if (typeof source !== "string" || typeof id !== "string" || typeof label !== "string") return null;
-  if (!isObject(params) || !isObject(paramBag)) return null;
-  // The params are the source's copy of a stored edit, handed to core as they are.
-  return { photoId, source, id, label, params: params as DevelopParams, paramBag };
+  if (!isParams(params) || !isObject(paramBag)) return null;
+  return { photoId, source, id, label, params, paramBag };
 }
 
 /** The extension values a Before of the reference draws. A capture's or
