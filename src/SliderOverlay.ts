@@ -3,17 +3,20 @@
 // (an off-screen capture, aligned to the live view via api.develop); right is
 // the live edited canvas showing through. Drag the divider to reveal more of
 // either. Editing stays fully live — only view geometry and processing-version
-// changes re-grab the before.
+// changes re-grab the before. The divider is core's line, with core's split
+// knob at its middle; either drags it.
 //
 // Inline styles + CSS variables (no Tailwind: runtime-loaded files aren't
 // scanned by the app's build).
 
-import type { ReactElement } from "react";
+import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
 import { h, R, api } from "./runtime";
 import { compareStore } from "./store";
 import { before } from "./develop";
 
 const CAPTURE_DEBOUNCE_MS = 60;
+/** How far either side of the divider a press takes it, in px. */
+const DIVIDER_GRAB = 11;
 
 function label(text: string, side: "left" | "right"): ReactElement {
   const tokens = api().ui.tokens;
@@ -26,8 +29,8 @@ function label(text: string, side: "left" | "right"): ReactElement {
         [side]: "10px",
         padding: "2px 7px",
         borderRadius: "3px",
-        background: "rgba(0,0,0,0.55)",
-        color: "#fff",
+        background: tokens.surface0,
+        color: tokens.textPrimary,
         fontSize: tokens.textXs,
         fontWeight: 600,
         lineHeight: 1.4,
@@ -106,9 +109,10 @@ export function SliderOverlay() {
   if (!visible || !rect) return null;
 
   const beforeName = reference?.label ?? "Before";
-  const pct = `${Math.max(0, Math.min(1, split)) * 100}%`;
+  const at = Math.max(0, Math.min(1, split));
+  const pct = `${at * 100}%`;
 
-  const onDown = (e: PointerEvent & { currentTarget: HTMLElement }) => {
+  const onDown = (e: ReactPointerEvent<SVGElement>) => {
     e.preventDefault();
     e.stopPropagation();
     draggingRef.current = true;
@@ -118,13 +122,13 @@ export function SliderOverlay() {
       /* no-op */
     }
   };
-  const onMove = (e: PointerEvent) => {
+  const onMove = (e: ReactPointerEvent<SVGElement>) => {
     if (!draggingRef.current) return;
     const w = wrapRef.current;
     if (!w || rect.w <= 0) return;
     setSplit(api().develop.framePoint(w, e.clientX, e.clientY).x / rect.w);
   };
-  const onUp = (e: PointerEvent & { currentTarget: HTMLElement }) => {
+  const onUp = (e: ReactPointerEvent<SVGElement>) => {
     draggingRef.current = false;
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
@@ -161,58 +165,18 @@ export function SliderOverlay() {
     label(beforeName, "left"),
   );
 
+  const { HandleDot, HandleLine } = api().develop;
+  const x = at * rect.w;
+  const drag = { cursor: "crop-resize-ew", onPointerDown: onDown, onPointerMove: onMove, onPointerUp: onUp };
   const divider = h(
-    "div",
+    "svg",
     {
-      onPointerDown: onDown,
-      onPointerMove: onMove,
-      onPointerUp: onUp,
-      style: {
-        position: "absolute",
-        top: 0,
-        left: pct,
-        transform: "translateX(-50%)",
-        height: "100%",
-        width: "22px",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        cursor: api().cursors.resolve("crop-resize-ew"),
-        pointerEvents: "auto",
-        touchAction: "none",
-      },
+      width: "100%",
+      height: "100%",
+      style: { position: "absolute", inset: 0, overflow: "visible", pointerEvents: "none" },
     },
-    h("div", {
-      style: {
-        position: "absolute",
-        top: 0,
-        left: "50%",
-        transform: "translateX(-50%)",
-        width: "2px",
-        height: "100%",
-        background: "rgba(255,255,255,0.9)",
-        boxShadow: "0 0 0 1px rgba(0,0,0,0.35)",
-      },
-    }),
-    h(
-      "div",
-      {
-        style: {
-          position: "relative",
-          width: "26px",
-          height: "26px",
-          borderRadius: "50%",
-          background: "rgba(255,255,255,0.95)",
-          boxShadow: "0 1px 4px rgba(0,0,0,0.45)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          color: "#222",
-          font: "600 13px/1 system-ui, sans-serif",
-        },
-      },
-      "⟺",
-    ),
+    h(HandleLine, { from: { x, y: 0 }, to: { x, y: rect.h }, grab: DIVIDER_GRAB, ...drag }),
+    h(HandleDot, { at: { x, y: rect.h / 2 }, glyph: "split", ...drag }),
   );
 
   return h(

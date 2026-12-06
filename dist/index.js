@@ -220,6 +220,8 @@ function CompareToolbar() {
 //#endregion
 //#region src/SliderOverlay.ts
 const CAPTURE_DEBOUNCE_MS = 60;
+/** How far either side of the divider a press takes it, in px. */
+const DIVIDER_GRAB = 11;
 function label(text, side) {
 	const tokens = api().ui.tokens;
 	return h("div", { style: {
@@ -228,8 +230,8 @@ function label(text, side) {
 		[side]: "10px",
 		padding: "2px 7px",
 		borderRadius: "3px",
-		background: "rgba(0,0,0,0.55)",
-		color: "#fff",
+		background: tokens.surface0,
+		color: tokens.textPrimary,
 		fontSize: tokens.textXs,
 		fontWeight: 600,
 		lineHeight: 1.4,
@@ -296,7 +298,8 @@ function SliderOverlay() {
 	]);
 	if (!visible || !rect) return null;
 	const beforeName = reference?.label ?? "Before";
-	const pct = `${Math.max(0, Math.min(1, split)) * 100}%`;
+	const at = Math.max(0, Math.min(1, split));
+	const pct = `${at * 100}%`;
 	const onDown = (e) => {
 		e.preventDefault();
 		e.stopPropagation();
@@ -337,46 +340,42 @@ function SliderOverlay() {
 			transition: "opacity 120ms linear"
 		}
 	}), label(beforeName, "left"));
-	const divider = h("div", {
+	const { HandleDot, HandleLine } = api().develop;
+	const x = at * rect.w;
+	const drag = {
+		cursor: "crop-resize-ew",
 		onPointerDown: onDown,
 		onPointerMove: onMove,
-		onPointerUp: onUp,
+		onPointerUp: onUp
+	};
+	const divider = h("svg", {
+		width: "100%",
+		height: "100%",
 		style: {
 			position: "absolute",
-			top: 0,
-			left: pct,
-			transform: "translateX(-50%)",
-			height: "100%",
-			width: "22px",
-			display: "flex",
-			alignItems: "center",
-			justifyContent: "center",
-			cursor: api().cursors.resolve("crop-resize-ew"),
-			pointerEvents: "auto",
-			touchAction: "none"
+			inset: 0,
+			overflow: "visible",
+			pointerEvents: "none"
 		}
-	}, h("div", { style: {
-		position: "absolute",
-		top: 0,
-		left: "50%",
-		transform: "translateX(-50%)",
-		width: "2px",
-		height: "100%",
-		background: "rgba(255,255,255,0.9)",
-		boxShadow: "0 0 0 1px rgba(0,0,0,0.35)"
-	} }), h("div", { style: {
-		position: "relative",
-		width: "26px",
-		height: "26px",
-		borderRadius: "50%",
-		background: "rgba(255,255,255,0.95)",
-		boxShadow: "0 1px 4px rgba(0,0,0,0.45)",
-		display: "flex",
-		alignItems: "center",
-		justifyContent: "center",
-		color: "#222",
-		font: "600 13px/1 system-ui, sans-serif"
-	} }, "⟺"));
+	}, h(HandleLine, {
+		from: {
+			x,
+			y: 0
+		},
+		to: {
+			x,
+			y: rect.h
+		},
+		grab: DIVIDER_GRAB,
+		...drag
+	}), h(HandleDot, {
+		at: {
+			x,
+			y: rect.h / 2
+		},
+		glyph: "split",
+		...drag
+	}));
 	return h("div", {
 		ref: wrapRef,
 		style: {

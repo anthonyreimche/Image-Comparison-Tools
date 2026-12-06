@@ -28,9 +28,14 @@ Object.assign(globalThis, {
 });
 
 const StatusButton = () => null;
+// Core's handles: the overlay names them in its tree, which is read as drawn.
+const HandleLine = () => null;
+const HandleDot = () => null;
 
 // Core's type tokens, which follow Larger text and Lowercase headings.
 const tokens = {
+  textPrimary: "var(--color-text-primary)",
+  surface0: "var(--color-surface-0)",
   textXs: "var(--sl-text-xs)",
   textSm: "var(--sl-text-sm)",
   headingCase: "var(--sl-heading-case)",
@@ -162,6 +167,8 @@ function openSplit({ split = true } = {}) {
     keybindings: { getBinding: (id: string) => bindings[id] ?? "" },
     ui: { StatusButton, Button: () => null, tokens },
     develop: {
+      HandleLine,
+      HandleDot,
       useDevelopOverlay: () => ({ rect: { x: 0, y: 0, w: 100, h: 100 }, nonce: 0 }),
       captureFrame: (params: { processVersion?: number }, options?: { asShown?: boolean }) => {
         captures.push(params);
@@ -315,7 +322,7 @@ test("shows a reference for the open photo as the Before, at the edit's framing 
     asShown: true,
     paramBag: { "glow.amount": 0.4, "grain.size": 1.5 },
   });
-  assert.deepEqual(texts(drawn).sort(), ["After", "Warm", "⟺"]);
+  assert.deepEqual(texts(drawn).sort(), ["After", "Warm"]);
 });
 
 test("opens the split when a reference arrives, and closes it when the reference is taken back", (t) => {
@@ -337,7 +344,7 @@ test("leaves a split opened by hand open when the reference is taken back, and s
   split.show();
   split.write("compare.reference", null);
   const drawn = split.show();
-  assert.deepEqual(texts(drawn).sort(), ["After", "Before", "⟺"]);
+  assert.deepEqual(texts(drawn).sort(), ["After", "Before"]);
   assert.deepEqual(look(split.captures.at(-1)), { exposure: 0, crop: "current crop", processVersion: 1 });
   assert.deepEqual(split.captureOptions.at(-1), { asShown: true, paramBag: undefined });
 });
@@ -349,7 +356,7 @@ test("ignores a reference for another photo", (t) => {
   split.write("compare.reference", { ...WARM, photoId: "Q" });
   assert.equal(split.show(), null);
   split.toggleSplit();
-  assert.deepEqual(texts(split.show()).sort(), ["After", "Before", "⟺"]);
+  assert.deepEqual(texts(split.show()).sort(), ["After", "Before"]);
 });
 
 test("re-grabs the Before when the reference changes", (t) => {
@@ -505,6 +512,55 @@ test("drags the divider to the pointer in the overlay's layout px", (t) => {
   assert.equal((before.props!.style as { width: string }).width, "25%");
 });
 
+/** Every element in a rendered tree of type `type`. */
+function ofType(node: unknown, type: unknown): Drawn[] {
+  if (!node || typeof node !== "object") return [];
+  const el = node as Drawn;
+  return [...(el.type === type ? [el] : []), ...(el.children ?? []).flatMap((c) => ofType(c, type))];
+}
+
+test("draws the divider as core's line down the split, taken 11 px either side under the sideways cursor", (t) => {
+  const split = openSplit();
+  t.after(() => split.close());
+
+  const [line] = ofType(split.show(), HandleLine);
+  const props = line.props!;
+  assert.deepEqual([props.from, props.to], [{ x: 50, y: 0 }, { x: 50, y: 100 }]);
+  assert.equal(props.grab, 11);
+  assert.equal(props.cursor, "crop-resize-ew");
+  assert.equal(typeof props.onPointerDown, "function");
+});
+
+test("puts core's split knob at the divider's middle, which drags it too", (t) => {
+  const split = openSplit();
+  t.after(() => split.close());
+
+  const drawn = split.show();
+  const [knob] = ofType(drawn, HandleDot);
+  const [line] = ofType(drawn, HandleLine);
+  assert.equal(knob.props!.glyph, "split");
+  assert.deepEqual(knob.props!.at, { x: 50, y: 50 });
+  assert.equal(knob.props!.cursor, "crop-resize-ew");
+  for (const handler of ["onPointerDown", "onPointerMove", "onPointerUp"]) assert.equal(knob.props![handler], line.props![handler]);
+});
+
+test("draws the labels in the handles' colours, the theme's text on its base surface, with no colour of its own", (t) => {
+  const split = openSplit();
+  t.after(() => split.close());
+
+  const drawn = split.show();
+  const words = labels(drawn).filter((el) => el.children.includes("Before") || el.children.includes("After"));
+  for (const word of words) {
+    const style = word.props!.style as Record<string, unknown>;
+    assert.equal(style.background, tokens.surface0);
+    assert.equal(style.color, tokens.textPrimary);
+  }
+  const literal = /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i;
+  const styles = (node: unknown): unknown[] =>
+    !node || typeof node !== "object" ? [] : [(node as Drawn).props?.style, ...((node as Drawn).children ?? []).flatMap(styles)];
+  assert.doesNotMatch(JSON.stringify(styles(drawn)), literal);
+});
+
 /** Every element in a rendered tree that holds a text directly. */
 function labels(node: unknown): Drawn[] {
   if (!node || typeof node !== "object") return [];
@@ -549,9 +605,9 @@ test("names the right side as the Before while the Before key shows it", (t) => 
   t.after(() => split.close());
 
   split.press(0);
-  assert.deepEqual(texts(split.show()).sort(), ["Before", "Before", "⟺"]);
+  assert.deepEqual(texts(split.show()).sort(), ["Before", "Before"]);
   split.release(1000);
-  assert.deepEqual(texts(split.show()).sort(), ["After", "Before", "⟺"]);
+  assert.deepEqual(texts(split.show()).sort(), ["After", "Before"]);
 });
 
 test("names the right side after the reference while the Before key shows it", (t) => {
@@ -560,5 +616,5 @@ test("names the right side after the reference while the Before key shows it", (
 
   split.write("compare.reference", WARM);
   split.press(0);
-  assert.deepEqual(texts(split.show()).sort(), ["Warm", "Warm", "⟺"]);
+  assert.deepEqual(texts(split.show()).sort(), ["Warm", "Warm"]);
 });
