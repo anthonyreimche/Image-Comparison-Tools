@@ -210,12 +210,15 @@ function CompareToolbar() {
 	const { StatusButton } = api().ui;
 	const combo = api().keybindings.getBinding(SPLIT_ACTION);
 	const store = compareStore();
+	const splitOn = store((s) => s.splitOn);
+	const toggleSplit = store((s) => s.toggleSplit);
+	const t = api().i18n.useT();
 	return h(StatusButton, {
-		pressed: store((s) => s.splitOn),
-		onClick: store((s) => s.toggleSplit),
-		title: combo ? `Before / after split (${combo})` : "Before / after split",
-		"aria-label": "Toggle before/after split"
-	}, "Compare");
+		pressed: splitOn,
+		onClick: toggleSplit,
+		title: combo ? t("Before / after split ({combo})", { combo }) : t("Before / after split"),
+		"aria-label": t("Toggle before/after split")
+	}, t("Compare"));
 }
 //#endregion
 //#region src/SliderOverlay.ts
@@ -249,6 +252,7 @@ function SliderOverlay() {
 	const setSplit = store((s) => s.setSplit);
 	const reference = store((s) => s.reference);
 	const beforeShown = store((s) => s.indicator === "before");
+	const t = api().i18n.useT();
 	const devStore = api().stores.useDevelopStore;
 	const photoId = devStore((s) => s.photoId);
 	const processVersion = devStore((s) => s.params?.processVersion);
@@ -297,7 +301,7 @@ function SliderOverlay() {
 		reference
 	]);
 	if (!visible || !rect) return null;
-	const beforeName = reference?.label ?? "Before";
+	const beforeName = reference?.label ?? t("Before");
 	const at = Math.max(0, Math.min(1, split));
 	const pct = `${at * 100}%`;
 	const onDown = (e) => {
@@ -386,7 +390,7 @@ function SliderOverlay() {
 			height: `${rect.h}px`,
 			pointerEvents: "none"
 		}
-	}, beforeLayer, label(beforeShown ? beforeName : "After", "right"), divider);
+	}, beforeLayer, label(beforeShown ? beforeName : t("After"), "right"), divider);
 }
 //#endregion
 //#region src/Indicator.ts
@@ -397,6 +401,7 @@ function CompareIndicator() {
 	const indicator = store((s) => s.indicator);
 	const setIndicator = store((s) => s.setIndicator);
 	const referenceLabel = store((s) => s.reference?.label);
+	const t = api().i18n.useT();
 	const [leaving, setLeaving] = react.useState(false);
 	react.useEffect(() => {
 		if (indicator !== "after") {
@@ -432,7 +437,7 @@ function CompareIndicator() {
 		userSelect: "none",
 		opacity: isAfter && leaving ? 0 : 1,
 		transition: isAfter ? `opacity ${FADE_MS}ms ease-out` : "none"
-	} }, isAfter ? "After" : referenceLabel ?? "Before");
+	} }, isAfter ? t("After") : referenceLabel ?? t("Before"));
 }
 //#endregion
 //#region src/index.ts

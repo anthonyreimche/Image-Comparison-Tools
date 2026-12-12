@@ -53,6 +53,7 @@ export function SliderOverlay() {
   const reference = store((s) => s.reference);
   // The Before key shows the Before on both sides of the divider.
   const beforeShown = store((s) => s.indicator === "before");
+  const t = api().i18n.useT();
 
   const devStore = api().stores.useDevelopStore;
   const photoId = devStore((s) => s.photoId);
@@ -108,7 +109,7 @@ export function SliderOverlay() {
 
   if (!visible || !rect) return null;
 
-  const beforeName = reference?.label ?? "Before";
+  const beforeName = reference?.label ?? t("Before");
   const at = Math.max(0, Math.min(1, split));
   const pct = `${at * 100}%`;
 
@@ -193,7 +194,7 @@ export function SliderOverlay() {
       },
     },
     beforeLayer,
-    label(beforeShown ? beforeName : "After", "right"),
+    label(beforeShown ? beforeName : t("After"), "right"),
     divider,
   );
 }

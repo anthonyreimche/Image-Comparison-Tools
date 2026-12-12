@@ -11,15 +11,16 @@ export function CompareToolbar() {
   const store = compareStore();
   const splitOn = store((s) => s.splitOn);
   const toggleSplit = store((s) => s.toggleSplit);
+  const t = api().i18n.useT();
 
   return h(
     StatusButton,
     {
       pressed: splitOn,
       onClick: toggleSplit,
-      title: combo ? `Before / after split (${combo})` : "Before / after split",
-      "aria-label": "Toggle before/after split",
+      title: combo ? t("Before / after split ({combo})", { combo }) : t("Before / after split"),
+      "aria-label": t("Toggle before/after split"),
     },
-    "Compare",
+    t("Compare"),
   );
 }

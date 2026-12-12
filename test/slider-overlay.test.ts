@@ -2,6 +2,7 @@ import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readdirSync, readFileSync } from "node:fs";
 import { rolldown } from "rolldown";
 
 // SliderOverlay is a React component over the app's api, and the sources import
@@ -44,6 +45,7 @@ const tokens = {
 
 interface KeyAction {
   id: string;
+  label: string;
   kind?: string;
   defaultCombo: string;
   handler(): void;
@@ -121,9 +123,20 @@ async function loadExtension() {
 
 const extension = await loadExtension();
 
+/** Fills `{name}` placeholders the way core does; plural forms aren't needed here. */
+const fill = (text: string, values?: Readonly<Record<string, string | number>>): string =>
+  text.replace(/\{(\w+)\}/g, (token, name: string) => (values?.[name] === undefined ? token : String(values[name])));
+
 // Develop with a version 1 photo open and, unless told, the split view switched
-// on, as the overlay sees it. `write` sets a shared variable as another extension would.
-function openSplit({ split = true } = {}) {
+// on, as the overlay sees it, in `language` with its `messages`. `write` sets a
+// shared variable as another extension would; `asked` is every key the
+// extension asked api.i18n for.
+function openSplit({ split = true, language = "en", messages = {} as Record<string, string> } = {}) {
+  const asked = new Set<string>();
+  const translate = (key: string, values?: Readonly<Record<string, string | number>>): string => {
+    asked.add(key);
+    return fill(messages[key] ?? key, values);
+  };
   const hooks = createHooks();
   const captures: { [key: string]: unknown; processVersion?: number }[] = [];
   const captureOptions: ({ asShown?: boolean; paramBag?: Record<string, unknown> } | undefined)[] = [];
@@ -186,6 +199,13 @@ function openSplit({ split = true } = {}) {
     registerSlot: (c: { id: string; component: () => unknown }) =>
       void components.set(c.id, c.component),
     registerKeybinding: (c: KeyAction) => void shortcuts.set(c.id, c),
+    i18n: {
+      t: translate,
+      useT: () => translate,
+      language: () => language,
+      useLanguage: () => language,
+      onChange: () => () => {},
+    },
   });
   const overlay = components.get(OVERLAY_ID);
   const indicator = components.get(INDICATOR_ID);
@@ -199,6 +219,8 @@ function openSplit({ split = true } = {}) {
   if (split) toggleSplit();
   mock.timers.enable({ apis: ["setTimeout", "Date"] });
   return {
+    asked,
+    shortcuts,
     develop,
     nav,
     bindings,
@@ -617,4 +639,74 @@ test("names the right side after the reference while the Before key shows it", (
   split.write("compare.reference", WARM);
   split.press(0);
   assert.deepEqual(texts(split.show()).sort(), ["Warm", "Warm"]);
+});
+
+// In the interface's language (Safelight 3.2.11, #326). The text is keyed by
+// the English: the status-bar control, the badge and the split's names read it
+// through api.i18n, and what the extension registers (its shortcuts' labels)
+// Safelight translates under the same keys. A reference's name is another
+// extension's, shown as it is.
+
+const LOCALES = path.join(EXT_DIR, "locales");
+const manifest = JSON.parse(readFileSync(path.join(EXT_DIR, "safelight.json"), "utf8")) as {
+  name: string;
+  minAppVersion: string;
+  languages: { available: string[] };
+};
+const locale = (code: string): Record<string, string> =>
+  JSON.parse(readFileSync(path.join(LOCALES, `${code}.json`), "utf8"));
+const placeholders = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
+
+/** Every key Image Comparison shows: its name and shortcuts, the control
+ *  bound and unbound, the Before badge, and the split's names (its After is
+ *  the badge's). */
+function shownKeys(): string[] {
+  const split = openSplit({ split: false });
+  try {
+    const keys = new Set<string>([manifest.name]);
+    for (const s of split.shortcuts.values()) keys.add(s.label);
+    split.toolbar();
+    split.bindings[SPLIT_ID] = "Shift+|";
+    split.toolbar();
+    split.press(0);
+    split.badge();
+    split.toggleSplit();
+    split.release(1000);
+    split.show();
+    for (const k of split.asked) keys.add(k);
+    return [...keys].sort();
+  } finally {
+    split.close();
+  }
+}
+
+test("declares the languages it ships, and needs the Safelight that reads them", () => {
+  const files = readdirSync(LOCALES).map((f) => f.replace(/\.json$/, "")).sort();
+  assert.deepEqual([...manifest.languages.available].sort(), files);
+  assert.equal(manifest.minAppVersion, "3.2.11");
+});
+
+test("translates every key it shows, in every language, with the same placeholders", () => {
+  const keys = shownKeys();
+  for (const code of manifest.languages.available) {
+    const table = locale(code);
+    assert.deepEqual(keys.filter((k) => !(k in table)), [], `${code} is missing`);
+    assert.deepEqual(Object.keys(table).filter((k) => !keys.includes(k)), [], `${code} has unused`);
+    for (const k of keys) assert.deepEqual(placeholders(table[k]), placeholders(k), `${code} ${k}`);
+  }
+});
+
+test("names the control and the split's sides in the language in use, and a reference by its own name", (t) => {
+  const fr = locale("fr");
+  const split = openSplit({ split: false, language: "fr", messages: fr });
+  t.after(() => split.close());
+
+  split.bindings[SPLIT_ID] = "Shift+|";
+  const control = split.toolbar();
+  assert.deepEqual(texts(control), [fr.Compare]);
+  assert.equal(control.props!.title, fr["Before / after split ({combo})"].replace("{combo}", "Shift+|"));
+  split.toggleSplit();
+  assert.deepEqual(texts(split.show()).sort(), [fr.After, fr.Before].sort());
+  split.write("compare.reference", WARM);
+  assert.deepEqual(texts(split.show()).sort(), [fr.After, "Warm"].sort());
 });

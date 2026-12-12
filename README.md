@@ -50,3 +50,7 @@ open photo to show that edit, or to `null` for the original.
 | Toggle before / after | Tap `\` |
 | Open the split view | `Shift+\|` or **Compare** |
 | Move the split | Drag the divider |
+
+## Languages
+
+From 1.3.0, on Safelight 3.2.11 or newer, the Compare control, the Before / After names and the shortcuts' names follow Safelight's language: English, French, German, Simplified Chinese and Traditional Chinese. The translations are in `locales/`, keyed by the English text. A snapshot's name shows as it was given.

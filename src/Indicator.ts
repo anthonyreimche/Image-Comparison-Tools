@@ -14,6 +14,7 @@ export function CompareIndicator() {
   const indicator = store((s) => s.indicator);
   const setIndicator = store((s) => s.setIndicator);
   const referenceLabel = store((s) => s.reference?.label);
+  const t = api().i18n.useT();
   const [leaving, setLeaving] = react.useState(false);
 
   react.useEffect(() => {
@@ -58,6 +59,6 @@ export function CompareIndicator() {
         transition: isAfter ? `opacity ${FADE_MS}ms ease-out` : "none",
       },
     },
-    isAfter ? "After" : (referenceLabel ?? "Before"),
+    isAfter ? t("After") : (referenceLabel ?? t("Before")),
   );
 }
